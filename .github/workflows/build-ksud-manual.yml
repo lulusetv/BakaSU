@@ -1,0 +1,61 @@
+name: Build ksud only
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ksud:
+    name: Build ksud (aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show uapi version before build
+        run: |
+          echo "=== KERNEL_SU_UAPI_VERSION ==="
+          grep -n 'KERNEL_SU_UAPI_VERSION' uapi/supercall.h || true
+          echo "=== git rev-list count ==="
+          git rev-list --count HEAD
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: nightly
+          targets: aarch64-linux-android
+          components: rust-src
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ksud-aarch64
+          workspaces: userspace/ksud
+
+      - name: Setup cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build ksud
+        run: |
+          clang --target=aarch64-linux-gnu -c -nostdlib \
+            -o userspace/ksud/.lkm_image_bootstrap.o \
+            userspace/ksud/src/lkm_image_bootstrap.S
+          cd userspace/ksud/
+          cargo ndk b -P 26 -t aarch64-linux-android -r -Z build-std-features="optimize_for_size" -Z trim-paths
+
+      - name: Locate and inspect
+        run: |
+          find userspace/ksud/target -name 'ksud' -type f | head -5
+          KS=$(find userspace/ksud/target -name 'ksud' -type f | head -1)
+          echo "FOUND=$KS"
+          ls -la "$KS"
+          file "$KS"
+          echo "=== embedded uapi check ==="
+          strings "$KS" | grep -i 'uapi' | head -5 || echo 'no uapi string'
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksud-aarch64
+          path: userspace/ksud/target/aarch64-linux-android/release/ksud
+          if-no-files-found: error
